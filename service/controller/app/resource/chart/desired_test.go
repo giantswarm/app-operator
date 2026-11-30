@@ -24,6 +24,7 @@ import (
 	clientgofake "k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake" //nolint:staticcheck
 
+	"github.com/giantswarm/app-operator/v7/pkg/status"
 	"github.com/giantswarm/app-operator/v7/service/controller/app/controllercontext"
 	"github.com/giantswarm/app-operator/v7/service/internal/indexcache"
 	"github.com/giantswarm/app-operator/v7/service/internal/indexcache/indexcachetest"
@@ -1446,6 +1447,260 @@ func Test_Resource_Bulid_TarballURL(t *testing.T) {
 		})
 	}
 }
+
+// Test_Resource_GetDesiredState_invalidChartReference pins that an App cannot
+// steer the tarball URL app-operator builds for internal catalogs at another
+// chart with a path in its name or a non-version in its version. Each
+// case below would otherwise resolve to the app-operator tarball in the
+// control-plane catalog while the App name is not `app-operator`. See
+// https://github.com/giantswarm/giantswarm/issues/39470.
+func Test_Resource_GetDesiredState_invalidChartReference(t *testing.T) {
+	internalCatalog := v1alpha1.Catalog{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "control-plane-catalog",
+			Namespace: "giantswarm",
+			Labels: map[string]string{
+				"application.giantswarm.io/catalog-visibility": "internal",
+			},
+		},
+		Spec: v1alpha1.CatalogSpec{
+			Storage: v1alpha1.CatalogSpecStorage{
+				Type: "helm",
+				URL:  "https://giantswarm.github.io/control-plane-catalog/",
+			},
+			Repositories: []v1alpha1.CatalogSpecRepository{
+				{
+					Type: "helm",
+					URL:  "https://giantswarm.github.io/control-plane-catalog/",
+				},
+				{
+					Type: "oci",
+					URL:  "oci://gsoci.azurecr.io/charts/giantswarm/",
+				},
+			},
+		},
+	}
+
+	// internalOCICatalog is internal with an OCI repository first, so the
+	// check is pinned on the OCI URL form too.
+	internalOCICatalog := *internalCatalog.DeepCopy()
+	internalOCICatalog.Spec.Repositories = []v1alpha1.CatalogSpecRepository{
+		{
+			Type: "oci",
+			URL:  "oci://gsoci.azurecr.io/charts/giantswarm/",
+		},
+	}
+
+	// customerOCICatalog is not internal. Its charts never get the elevated
+	// Helm client, so nested repository names keep working as before.
+	customerOCICatalog := v1alpha1.Catalog{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "acme",
+			Namespace: "org-acme",
+		},
+		Spec: v1alpha1.CatalogSpec{
+			Storage: v1alpha1.CatalogSpecStorage{
+				Type: "oci",
+				URL:  "oci://registry.example.com/",
+			},
+			Repositories: []v1alpha1.CatalogSpecRepository{
+				{
+					Type: "oci",
+					URL:  "oci://registry.example.com/",
+				},
+			},
+		},
+	}
+
+	tests := []struct {
+		name        string
+		catalog     *v1alpha1.Catalog
+		appName     string
+		appVersion  string
+		wantStatus  string
+		wantTarball string
+	}{
+		{
+			name:        "case 0: valid name and version build the tarball URL",
+			appName:     "app-operator",
+			appVersion:  "7.7.1",
+			wantTarball: "https://giantswarm.github.io/control-plane-catalog/app-operator-7.7.1.tgz",
+		},
+		{
+			name:       "case 1: dot segment in name",
+			appName:    "./app-operator",
+			appVersion: "7.7.1",
+			wantStatus: status.InvalidChartReferenceStatus,
+		},
+		{
+			name:       "case 2: parent segment in name",
+			appName:    "x/../app-operator",
+			appVersion: "7.7.1",
+			wantStatus: status.InvalidChartReferenceStatus,
+		},
+		{
+			name:       "case 3: name escaping the repository",
+			appName:    "../../other/app-operator",
+			appVersion: "7.7.1",
+			wantStatus: status.InvalidChartReferenceStatus,
+		},
+		{
+			name:       "case 4: chart name split across name and version",
+			appName:    "app",
+			appVersion: "operator-7.7.1",
+			wantStatus: status.InvalidChartReferenceStatus,
+		},
+		{
+			name:       "case 5: path in version",
+			appName:    "app-operator",
+			appVersion: "7.7.1/../../x",
+			wantStatus: status.InvalidChartReferenceStatus,
+		},
+		{
+			name:        "case 6: internal catalog with OCI repository builds the OCI reference",
+			catalog:     &internalOCICatalog,
+			appName:     "app-operator",
+			appVersion:  "7.7.1",
+			wantTarball: "oci://gsoci.azurecr.io/charts/giantswarm/app-operator:7.7.1",
+		},
+		{
+			name:       "case 7: internal catalog with OCI repository rejects a digest in the name",
+			catalog:    &internalOCICatalog,
+			appName:    "app-operator:7.7.1@sha256",
+			appVersion: "1.0.0",
+			wantStatus: status.InvalidChartReferenceStatus,
+		},
+		{
+			name:        "case 8: customer OCI catalog keeps nested repository names",
+			catalog:     &customerOCICatalog,
+			appName:     "team-a/mychart",
+			appVersion:  "1.2.0",
+			wantTarball: "oci://registry.example.com/team-a/mychart:1.2.0",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &v1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "tenant-app",
+					Namespace: "org-acme",
+					Labels: map[string]string{
+						"app-operator.giantswarm.io/version": "0.0.0",
+					},
+				},
+				Spec: v1alpha1.AppSpec{
+					Catalog:          "control-plane-catalog",
+					CatalogNamespace: "giantswarm",
+					Name:             tc.appName,
+					Namespace:        "org-acme",
+					Version:          tc.appVersion,
+					KubeConfig: v1alpha1.AppSpecKubeConfig{
+						InCluster: true,
+					},
+				},
+			}
+
+			s := runtime.NewScheme()
+			s.AddKnownTypes(v1alpha1.SchemeGroupVersion, &v1alpha1.AppList{})
+
+			r, err := New(Config{
+				IndexCache:    indexcachetest.NewMap(nil),
+				Logger:        microloggertest.New(),
+				CtrlClient:    fake.NewClientBuilder().WithScheme(s).Build(), //nolint:staticcheck
+				DynamicClient: dynamicfake.NewSimpleDynamicClient(s),
+
+				ChartNamespace:               "giantswarm",
+				DependencyWaitTimeoutMinutes: 30,
+			})
+			if err != nil {
+				t.Fatalf("error == %#v, want nil", err)
+			}
+
+			catalog := internalCatalog
+			if tc.catalog != nil {
+				catalog = *tc.catalog
+			}
+
+			cs := runtime.NewScheme()
+			cs.AddKnownTypes(v1alpha1.SchemeGroupVersion, &v1alpha1.Chart{}, &v1alpha1.ChartList{})
+			client := k8sclienttest.NewClients(k8sclienttest.ClientsConfig{
+				CtrlClient: fake.NewClientBuilder().WithScheme(cs).Build(), //nolint:staticcheck
+				K8sClient:  clientgofake.NewClientset(),
+			})
+			ctx := controllercontext.NewContext(context.Background(), controllercontext.Context{
+				Clients: controllercontext.Clients{K8s: client},
+				Catalog: catalog,
+			})
+
+			result, err := r.GetDesiredState(ctx, app)
+			if err != nil {
+				t.Fatalf("error == %#v, want nil", err)
+			}
+
+			cc, err := controllercontext.FromContext(ctx)
+			if err != nil {
+				t.Fatalf("error == %#v, want nil", err)
+			}
+
+			if tc.wantStatus != "" {
+				if result != nil {
+					t.Fatalf("result == %#v, want nil", result)
+				}
+				if cc.Status.ChartStatus.Status != tc.wantStatus {
+					t.Fatalf("status == %q, want %q", cc.Status.ChartStatus.Status, tc.wantStatus)
+				}
+				return
+			}
+
+			chart, err := toChart(result)
+			if err != nil {
+				t.Fatalf("error == %#v, want nil", err)
+			}
+			if chart.Spec.TarballURL != tc.wantTarball {
+				t.Fatalf("tarball URL == %q, want %q", chart.Spec.TarballURL, tc.wantTarball)
+			}
+		})
+	}
+}
+
+func Test_validateChartReference(t *testing.T) {
+	tests := []struct {
+		name    string
+		version string
+		valid   bool
+	}{
+		{name: "app-operator", version: "7.7.1", valid: true},
+		{name: "hello-world", version: "v2.11.0", valid: true},
+		{name: "app-operator", version: "7.8.0-1a2b3c4d", valid: true},
+		{name: "app-operator", version: "7.8.0+build.1", valid: true},
+		{name: "./app-operator", version: "7.7.1"},
+		{name: "a/b", version: "1.0.0"},
+		{name: ".", version: "1.0.0"},
+		{name: "..", version: "1.0.0"},
+		{name: "app", version: "operator-7.7.1"},
+		{name: "app-operator", version: "7.7.1/../x"},
+		{name: "app-operator", version: ""},
+		{name: "App-Operator", version: "7.7.1"},
+		{name: "app-operator:7.7.1@sha256", version: "1.0.0"},
+		{name: "-app-operator", version: "7.7.1"},
+		{name: "", version: "7.7.1"},
+		{name: "kube_state.metrics", version: "1.0.0", valid: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name+"@"+tc.version, func(t *testing.T) {
+			err := validateChartReference(tc.name, tc.version)
+			if tc.valid && err != nil {
+				t.Fatalf("error == %#v, want nil", err)
+			}
+			if !tc.valid && microerror.Cause(err) != invalidChartReferenceError {
+				t.Fatalf("error == %#v, want invalidChartReferenceError", err)
+			}
+		})
+	}
+}
+
 func Test_generateConfig(t *testing.T) {
 	tests := []struct {
 		name           string

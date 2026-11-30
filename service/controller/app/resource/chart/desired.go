@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/giantswarm/apiextensions-application/api/v1alpha1"
 	"github.com/giantswarm/app/v8/pkg/key"
 	"github.com/giantswarm/appcatalog"
@@ -312,11 +314,23 @@ func (r *Resource) pickRepositoryURL(ctx context.Context, cc *controllercontext.
 }
 
 func (r *Resource) buildTarballURL(ctx context.Context, cc *controllercontext.Context, cr v1alpha1.App, repositoryURL string) (url string, version string, err error) {
-	if key.CatalogVisibility(cc.Catalog) == "internal" || isOCIRepositoryURL(repositoryURL) {
+	internalCatalog := key.CatalogVisibility(cc.Catalog) == "internal"
+	if internalCatalog || isOCIRepositoryURL(repositoryURL) {
 		// For internal catalogs we generate the URL as its predictable
 		// and to avoid having chicken egg problems.
 		// For OCI repositories there is no discovery mechanism, so we just
 		// make an assumption about URL format.
+		// Internal catalogs are Giant Swarm catalogs, including
+		// control-plane-catalog, whose app-operator chart chart-operator
+		// installs with its elevated Helm client. Their tarball URL must
+		// name exactly the chart and version the App asks for.
+		if internalCatalog {
+			err = validateChartReference(key.AppName(cr), key.Version(cr))
+			if err != nil {
+				return "", "", microerror.Mask(err)
+			}
+		}
+
 		url, err = appcatalog.NewTarballURL(repositoryURL, key.AppName(cr), key.Version(cr))
 		if err != nil {
 			return "", "", microerror.Mask(err)
@@ -370,6 +384,38 @@ func (r *Resource) buildTarballURL(ctx context.Context, cc *controllercontext.Co
 	}
 
 	return url, version, err
+}
+
+// chartNameRegexp allows lower case chart names of letters, digits, dashes,
+// dots and underscores, starting and ending with a letter or digit. It rules
+// out path separators and characters like `:` and `@` that change the meaning
+// of an OCI reference.
+var chartNameRegexp = regexp.MustCompile(`^[a-z0-9]([-a-z0-9._]*[a-z0-9])?$`)
+
+// validateChartReference checks the App's chart name and version before they
+// are put into an internal catalog's tarball URL without an index.yaml lookup.
+// The URL is built as <repository>/<name>-<version>.tgz (or <name>:<version>
+// for OCI) and its path is cleaned, so a name with a slash or a version that is not a version can
+// point the URL at another chart or out of the repository: `./app-operator`,
+// `x/../app-operator` and name `app` with version `operator-7.7.1` all resolve
+// to the app-operator tarball, while app-admission-controller only blocks the
+// exact name `app-operator`. See
+// https://github.com/giantswarm/giantswarm/issues/39470.
+//
+// The version is parsed leniently, so `v1.2.3` and `1.2` pass. That is
+// enough here: a version must start with a digit or `v`, so it cannot take
+// over part of the chart name across the dash NewTarballURL puts between them.
+func validateChartReference(name, version string) error {
+	if !chartNameRegexp.MatchString(name) {
+		return microerror.Maskf(invalidChartReferenceError, "app name %#q must match %#q", name, chartNameRegexp.String())
+	}
+
+	_, err := semver.NewVersion(version)
+	if err != nil {
+		return microerror.Maskf(invalidChartReferenceError, "app version %#q is not a semantic version", version)
+	}
+
+	return nil
 }
 
 func fallbackRepositories(catalog v1alpha1.Catalog, repositoryURL string) []string {
@@ -626,6 +672,8 @@ func setStatus(cc *controllercontext.Context, err error) {
 		addStatusToContext(cc, err.Error(), status.CatalogEmptyStatus)
 	case indexNotFoundError:
 		addStatusToContext(cc, err.Error(), status.IndexNotFoundStatus)
+	case invalidChartReferenceError:
+		addStatusToContext(cc, err.Error(), status.InvalidChartReferenceStatus)
 	default:
 		addStatusToContext(cc, err.Error(), status.UnknownError)
 	}

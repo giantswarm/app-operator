@@ -23,6 +23,12 @@ var catalogEmptyError = &microerror.Error{
 	Kind: "catalogEmptyError",
 }
 
+// invalidChartReferenceError is returned when the App's chart name or version
+// cannot be put into a tarball URL safely.
+var invalidChartReferenceError = &microerror.Error{
+	Kind: "invalidChartReferenceError",
+}
+
 var indexNotFoundError = &microerror.Error{
 	Kind: "indexNotFoundError",
 }

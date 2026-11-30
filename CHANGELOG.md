@@ -7,6 +7,10 @@ and this project's packages adheres to [Semantic Versioning](http://semver.org/s
 
 ## [Unreleased]
 
+### Security
+
+- Reject an App from an internal catalog whose `spec.name` is not a plain chart name (lower case letters, digits, `-`, `.` and `_`) or whose `spec.version` is not a semantic version. app-operator builds these tarball URLs itself and cleans their path, so `./app-operator`, `x/../app-operator` or name `app` with version `operator-7.7.1` resolved to the app-operator tarball in `control-plane-catalog` without matching app-admission-controller's `app-operator` blacklist, and chart-operator then installed it with its elevated Helm client. The App gets the `invalid-chart-reference` status and no new Chart CR. An existing Chart CR is left as it is. Apps from other catalogs, including OCI catalogs, are not affected.
+
 ## [7.7.1] - 2026-11-26
 
 ### Changed
