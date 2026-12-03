@@ -7,6 +7,10 @@ and this project's packages adheres to [Semantic Versioning](http://semver.org/s
 
 ## [Unreleased]
 
+### Security
+
+- Reject an App from an internal catalog whose `spec.name` is not a plain chart name (lower case letters, digits, `-`, `.` and `_`) or whose `spec.version` is not a semantic version. app-operator builds these tarball URLs itself and cleans their path, so `./app-operator`, `x/../app-operator` or name `app` with version `operator-7.7.1` resolved to the app-operator tarball in `control-plane-catalog` without matching app-admission-controller's `app-operator` blacklist, and chart-operator then installed it with its elevated Helm client. The App gets the `invalid-chart-reference` status and no new Chart CR. An existing Chart CR is left as it is. Apps from other catalogs, including OCI catalogs, are not affected.
+
 ### Fixed
 
 - Watch the ConfigMaps and Secrets an App references with informers instead of hand-written list and watch loops. When the watch was reopened, the old loop skipped every change at or below the newest resourceVersion it had just listed, so a change made while the watch was down never re-rendered the App; the ConfigMap, Secret and App watches also retried failed list or watch calls without backoff. The App watch rebuilt its index of the ConfigMaps and Secrets each App reads whenever it reopened, so a change that arrived before the rebuild finished was lost too; it now updates the index in place, per App: an App that stops reading a ConfigMap or Secret leaves its entry (the watching label stays, as every app-operator instance shares it), a deleted App leaves the index even when its Catalog or its values are gone already, and every 30 minutes each App is indexed and labelled again. A ConfigMap or Secret deleted while the watch was down re-renders its Apps too, and the watcher keeps no annotations of the watched objects in memory, as `kubectl.kubernetes.io/last-applied-configuration` holds their data.
