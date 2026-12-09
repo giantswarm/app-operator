@@ -7,6 +7,10 @@ and this project's packages adheres to [Semantic Versioning](http://semver.org/s
 
 ## [Unreleased]
 
+### Removed
+
+- Remove the `serviceMonitor` Helm values.
+
 ### Fixed
 
 - Let the monitoring agent scrape app-operator metrics.
