@@ -5,7 +5,7 @@ metadata:
   name: {{ include "resource.default.name" . }}
   namespace: {{ include "resource.default.namespace" . }}
   labels:
-    name: {{ include "resource.default.name" . }}
+    {{- include "labels.common" . | nindent 4 }}
 spec:
   namespaceSelector:
     matchNames:
@@ -14,5 +14,5 @@ spec:
     matchLabels:
       {{- include "labels.selector" . | nindent 6 }}
   podMetricsEndpoints:
-    - port: "{{ .Values.port }}"
+    - port: http
 {{- end }}
