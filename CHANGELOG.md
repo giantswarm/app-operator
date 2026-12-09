@@ -9,7 +9,7 @@ and this project's packages adheres to [Semantic Versioning](http://semver.org/s
 
 ### Removed
 
-- Remove the `serviceMonitor` Helm values.
+- Remove the ServiceMonitor and its `serviceMonitor` Helm values.
 
 ### Fixed
 
