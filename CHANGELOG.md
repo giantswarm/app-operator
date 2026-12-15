@@ -7,6 +7,15 @@ and this project's packages adheres to [Semantic Versioning](http://semver.org/s
 
 ## [Unreleased]
 
+### Added
+
+- Add a `policies.kyverno.io/v1` PolicyException next to the `kyverno.io/v2` one, so the exception also applies to the CEL (ValidatingPolicy) versions of the policies. The CEL one is always rendered; set `kyvernoPolicyExceptions.legacy.enabled: false` to stop rendering the legacy one.
+- Label the `kyverno.io/v2` PolicyException with `policy.giantswarm.io/migrated-to-cel: "true"`, to mark it as migrated to CEL.
+
+### Changed
+
+- Move the PolicyExceptions from the release namespace to `kube-system`, as the `giantswarm` namespace is going away.
+
 ### Fixed
 
 - Watch the ConfigMaps and Secrets an App references with informers instead of hand-written list and watch loops. When the watch was reopened, the old loop skipped every change at or below the newest resourceVersion it had just listed, so a change made while the watch was down never re-rendered the App; the ConfigMap, Secret and App watches also retried failed list or watch calls without backoff. The App watch rebuilt its index of the ConfigMaps and Secrets each App reads whenever it reopened, so a change that arrived before the rebuild finished was lost too; it now updates the index in place, per App: an App that stops reading a ConfigMap or Secret leaves its entry (the watching label stays, as every app-operator instance shares it), a deleted App leaves the index even when its Catalog or its values are gone already, and every 30 minutes each App is indexed and labelled again. A ConfigMap or Secret deleted while the watch was down re-renders its Apps too, and the watcher keeps no annotations of the watched objects in memory, as `kubectl.kubernetes.io/last-applied-configuration` holds their data.
