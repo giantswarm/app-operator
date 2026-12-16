@@ -7,6 +7,8 @@ and this project's packages adheres to [Semantic Versioning](http://semver.org/s
 
 ## [Unreleased]
 
+## [7.8.0] - 2026-12-16
+
 ### Removed
 
 - Remove the ServiceMonitor and its `serviceMonitor` Helm values.
@@ -926,7 +928,8 @@ from Helm 2 to Helm 3.
 
 - Flattening operator release structure.
 
-[Unreleased]: https://github.com/giantswarm/app-operator/compare/v7.7.1...HEAD
+[Unreleased]: https://github.com/giantswarm/app-operator/compare/v7.8.0...HEAD
+[7.8.0]: https://github.com/giantswarm/app-operator/compare/v7.7.1...v7.8.0
 [7.7.1]: https://github.com/giantswarm/app-operator/compare/v7.7.0...v7.7.1
 [7.7.0]: https://github.com/giantswarm/app-operator/compare/v7.6.0...v7.7.0
 [7.6.0]: https://github.com/giantswarm/app-operator/compare/v7.5.4...v7.6.0
