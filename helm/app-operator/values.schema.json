@@ -16,6 +16,18 @@
                 }
             }
         },
+        "appCatalogEntry": {
+            "type": "object",
+            "properties": {
+                "disabled": {
+                    "type": "boolean"
+                },
+                "maxEntriesPerApp": {
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
         "bootstrapMode": {
             "type": "object",
             "properties": {
@@ -225,20 +237,6 @@
                             "type": "string"
                         }
                     }
-                }
-            }
-        },
-        "serviceMonitor": {
-            "type": "object",
-            "properties": {
-                "enabled": {
-                    "type": "boolean"
-                },
-                "interval": {
-                    "type": "string"
-                },
-                "scrapeTimeout": {
-                    "type": "string"
                 }
             }
         },
